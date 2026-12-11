@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Clinic Billing</title>
+  <meta name="theme-color" content="#147568">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icon.png">
+  <style>
+    :root{--green:#147568;--tint:#e7f2ef;--line:#cfd8d5}
+    *{box-sizing:border-box}
+    body{margin:0;font:16px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;background:#fff;padding-bottom:180px}
+    main{max-width:600px;margin:auto;padding:8px}
+    header{display:flex;align-items:center;gap:8px}
+    h1{flex:1;margin:0;font-size:19px;color:var(--green)}
+    button,input,select{font:inherit}
+    button{min-height:44px;border:1px solid var(--green);border-radius:10px;background:#fff;color:var(--green);font-weight:700}
+    input,select{width:100%;min-width:0;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:8px 10px}
+    .meta,.line,.grand{display:flex;justify-content:space-between;align-items:center}
+    .meta{margin:8px 0;font-size:14px}
+    .field{margin-bottom:8px}
+    .grid{display:grid;grid-template-columns:24px minmax(0,1fr) 90px 54px 56px 20px;gap:3px;align-items:center}
+    .head{margin-top:4px;padding:8px 0;background:var(--tint);font-size:11px;font-weight:700}
+    .head span:nth-child(3){text-align:center}.head span:nth-child(5){text-align:right}
+    .row{min-height:52px;border-bottom:1px solid var(--line);font-size:14px}
+    .sn{text-align:center}.name{text-align:left;border:0;background:none;padding:0!important;overflow-wrap:anywhere}
+    .row.on .name{color:var(--green)}
+    .qty{display:flex}.qty button{width:29px;min-height:40px;padding:0;border:0;background:var(--tint)}
+    .qty input{width:32px;min-height:40px;border:0;text-align:center;padding:0}
+    .rate{text-align:right}.amt{text-align:right;font-size:13px;font-weight:600}.del{border:0;color:#999}
+    .add{width:100%;margin:10px 0}.line{margin:8px 0}.line input{width:130px;text-align:right}
+    .pay{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}.pay button.sel{background:var(--green);color:#fff}
+    footer{position:fixed;left:0;right:0;bottom:0;border-top:1px solid var(--line);background:#fff;padding:8px 10px}
+    footer>div{max-width:600px;margin:auto}.grand{font-size:22px;font-weight:800;margin-bottom:8px}
+    .actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+    .actions button:last-child,.actions button:first-child{border-color:var(--green)}
+    .main{background:var(--green);color:#fff}
+    #toast{display:none;position:fixed;z-index:5;top:12px;left:16px;right:16px;border-radius:10px;padding:12px;text-align:center;background:#000;color:#fff}
+    #history{position:fixed;z-index:3;inset:0;overflow:auto;background:#fff;padding:calc(env(safe-area-inset-top)+8px) 10px 40px}
+    #history[hidden]{display:none}.bill{display:flex;justify-content:space-between;width:100%;border:0;border-bottom:1px solid var(--line);border-radius:0;color:#000;font-weight:400;text-align:left}
+  </style>
+</head>
+<body>
+<main>
+  <header><h1>Dr. Hasik’s General Clinic</h1><button id="openHistory" style="padding:0 12px">History</button></header>
+  <div class="meta"><b id="billNo"></b><span id="billDate"></span></div>
+  <div class="field"><input id="patient" placeholder="Patient name" autocomplete="off"></div>
+  <div class="field"><input id="mobile" type="tel" placeholder="Mobile number (optional)" maxlength="13"></div>
+  <div class="grid head"><span>S.No</span><span>Service</span><span>Qty</span><span>Rate ₹</span><span>Amount ₹</span><span></span></div>
+  <div id="rows"></div>
+  <button class="add" id="add">+ Add service</button>
+  <div class="line"><span>Subtotal</span><b id="subtotal"></b></div>
+  <div class="line"><span>Discount ₹</span><input id="discount" inputmode="decimal" placeholder="0"></div>
+  <div class="pay" id="pay"><button>Cash</button><button>UPI</button><button>Card</button></div>
+</main>
+<footer><div><div class="grand"><span>GRAND TOTAL</span><span id="total"></span></div>
+  <div class="actions"><button id="new">NEW BILL</button><button id="save" class="main">SAVE BILL</button></div>
+</div></footer>
+<section id="history" hidden>
+  <header><h1>Bill History</h1><button id="closeHistory" style="padding:0 16px">Close</button></header>
+  <div class="field" style="margin-top:8px"><input id="search" type="search" placeholder="Patient name or bill number"></div>
+  <div id="list"></div>
+</section>
+<div id="toast"></div>
+<script>
+const SERVICES=['Consultation','Observation','Procedure','Dressing','Nebuliser','CBG','ECG'];
+const KEY='clinic-billing';
+const $=id=>document.getElementById(id);
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const paise=s=>Math.round((parseFloat(s)||0)*100);
+const money=p=>(p/100).toLocaleString('en-IN',{minimumFractionDigits:p%100?2:0,maximumFractionDigits:2});
+const rupees=p=>'₹'+money(p);
+const no=n=>String(n).padStart(4,'0');
+let store={bills:[],next:1,rates:{}};
+let bill;
+function cleanNumber(s){return s.replace(/,/g,'.').replace(/[^0-9.]/g,'').replace(/(\..*)\./g,'$1')}
+function standard(name){return{id:uid(),name,qty:0,rate:store.rates[name]||'',custom:false}}
+function blank(){return{id:uid(),number:null,date:null,patient:'',mobile:'',discount:'',payment:'Cash',items:SERVICES.map(standard)}}
+const billed=b=>b.items.filter(i=>i.qty>0);
+const subtotal=b=>billed(b).reduce((s,i)=>s+paise(i.rate)*i.qty,0);
+const discount=b=>Math.min(paise(b.discount),subtotal(b));
+const total=b=>subtotal(b)-discount(b);
+function toast(t){$('toast').textContent=t;$('toast').style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>$('toast').style.display='none',2200)}
+function persist(){try{localStorage.setItem(KEY,JSON.stringify(store));return true}catch(e){alert('Could not save on this phone.');return false}}
+function totals(){$('subtotal').textContent=rupees(subtotal(bill));$('total').textContent=rupees(total(bill))}
+function renderRows(){
+  $('rows').replaceChildren();
+  bill.items.forEach((item,i)=>{
+    const row=document.createElement('div');row.className='grid row'+(item.qty?' on':'');
+    const sn=document.createElement('span');sn.className='sn';sn.textContent=i+1;
+    const name= document.createElement(item.custom?'input':'button');
+    name.className=item.custom?'':'name';name.textContent=item.name||'';if(item.custom){name.placeholder='Service';name.value=item.name;name.oninput=e=>item.name=e.target.value}else name.onclick=()=>{item.qty=item.qty?0:1;renderRows();totals()};
+    const qty=document.createElement('div');qty.className='qty';
+    const minus=document.createElement('button');minus.textContent='−';
+    const n=document.createElement('input');n.value=item.qty||'';n.inputMode='numeric';
+    const plus=document.createElement('button');plus.textContent='+';
+    minus.onclick=()=>{item.qty=Math.max(0,item.qty-1);renderRows();totals()};plus.onclick=()=>{item.qty=Math.min(999,item.qty+1);renderRows();totals()};
+    n.oninput=()=>{item.qty=parseInt(n.value.replace(/\D/g,''),10)||0;renderRows();totals()};
+    qty.append(minus,n,plus);
+    const rate=document.createElement('input');rate.className='rate';rate.inputMode='decimal';rate.value=item.rate;rate.oninput=()=>{item.rate=cleanNumber(rate.value);rate.value=item.rate;totals()};
+    const amt=document.createElement('span');amt.className='amt';amt.textContent=item.qty?money(paise(item.rate)*item.qty):'–';
+    const del=document.createElement('button');del.className='del';del.textContent='×';del.onclick=()=>{bill.items.splice(i,1);renderRows()};
+    row.append(sn,name,qty,rate,amt,del);$('rows').append(row)
+  })
+}
+function header(){ $('billNo').textContent='Bill No. '+no(bill.number||store.next);$('billDate').textContent=new Date(bill.date||Date.now()).toLocaleString('en-IN',{day:'2-digit',month:'2-digit',year:'numeric',hour:'numeric',minute:'2-digit'}) }
+function render(){$('patient').value=bill.patient;$('mobile').value=bill.mobile;$('discount').value=bill.discount;renderRows();header();totals();[...$('pay').children].forEach(b=>b.className=b.textContent===bill.payment?'sel':'')}
+$('patient').oninput=e=>bill.patient=e.target.value;$('mobile').oninput=e=>{bill.mobile=e.target.value=e.target.value.replace(/[^0-9+]/g,'')};
+$('discount').oninput=e=>{bill.discount=e.target.value=cleanNumber(e.target.value);totals()};
+[...$('pay').children].forEach(b=>b.onclick=()=>{bill.payment=b.textContent;render()});
+$('add').onclick=()=>{bill.items.push({id:uid(),name:'',qty:1,rate:'',custom:true});renderRows();$('rows').lastElementChild.querySelector('input').focus()};
+function save(){
+  if(!bill.patient.trim())return alert('Enter the patient’s name.');
+  const items=billed(bill);if(!items.length)return alert('Set a quantity for at least one service.');
+  if(items.some(i=>!i.name.trim()))return alert('Type a name for the added service.');
+  if(!bill.number){bill.number=store.next++;bill.date=Date.now()}
+  bill.patient=bill.patient.trim();
+  items.forEach(i=>{if(!i.custom&&paise(i.rate))store.rates[i.name]=i.rate});
+  const at=store.bills.findIndex(b=>b.id===bill.id);if(at<0)store.bills.unshift({...bill,items:items.map(i=>({...i}))});else store.bills[at]={...bill,items:items.map(i=>({...i}))};
+  if(!persist())return null;render();return bill
+}
+$('save').onclick=()=>{if(save())toast('Bill saved ✓')};
+$('new').onclick=()=>{if(confirm('Start a new bill?')){bill=blank();render()}};
+$('openHistory').onclick=()=>{$('history').hidden=false;list()};
+$('closeHistory').onclick=()=>{$('history').hidden=true};
+$('search').oninput=list;
+function list(){const q=$('search').value.trim().toLower();$('list').replaceChildren();store.bills.filter(b=>!q||b.patient.toLowerCase().includes(q)||no(b.number).includes(q)).forEach(b=>{const btn=document.createElement('button');btn.className='bill';btn.innerHTML=`<span><b>${b.patient}</b><br><small>No. ${no(b.number)}</small></span><b>${rupees(b.items.reduce((s,i)=>s+paise(i.rate)*i.qty,0)-Math.min(paise(b.discount),b.items.reduce((s,i)=>s+paise(i.rate)*i.qty,0)))}</b>`;btn.onclick=()=>{bill=JSON.parse(JSON.stringify(b));$('history').hidden=true;render()};$('list').append(btn)});if(!$('list').children.length)$('list').textContent='No saved bills'}
+try{store=JSON.parse(localStorage.getItem(KEY)||'{"bills":[],"next":1,"rates":{}}')}catch(e){}
+bill=blank();render();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
